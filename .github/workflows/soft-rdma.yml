@@ -28,8 +28,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build \
               pkg-config cython3 python3-dev python3-docutils pandoc libnl-3-dev \
-              libnl-route-3-dev libudev-dev libsystemd-dev iproute2 \
-              "linux-modules-extra-$(uname -r)"
+              libnl-route-3-dev libudev-dev libsystemd-dev iproute2
+          # Newer kernels ship the driver in the base package and have no modules-extra package.
+          if ! modinfo ${{ matrix.driver == 'rxe' && 'rdma_rxe' || 'siw' }}; then
+              apt-cache search --names-only "linux-modules.*$(uname -r)"
+              sudo apt-get install -y "linux-modules-extra-$(uname -r)"
+          fi
 
       - name: Build
         run: |
