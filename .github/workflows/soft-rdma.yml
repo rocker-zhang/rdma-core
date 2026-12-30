@@ -3,7 +3,7 @@ name: Soft RDMA tests
 
 on:
   push:
-    branches: [ "ci-base" ]
+    branches: [ "ci-base", "exp/**" ]
   pull_request:
     branches: [ "ci-base" ]
   workflow_dispatch:
@@ -46,8 +46,16 @@ jobs:
           uname -r
           sudo modprobe ${{ matrix.driver == 'rxe' && 'rdma_rxe' || 'siw' }}
           sudo modprobe -a ib_uverbs rdma_ucm
-          dev=$(ip -o route get 1.1.1.1 | sed -n 's/.* dev \([^ ]*\).*/\1/p')
-          sudo rdma link add soft0 type ${{ matrix.driver }} netdev "$dev"
+          # The runners differ in their network card, and some bring an RDMA device of their own:
+          # test on a veth pair and take the other device away.
+          if lsmod | grep -q '^mana_ib'; then sudo modprobe -r mana_ib; fi
+          sudo ip link add soft-a type veth peer name soft-b
+          sudo ip addr add 10.99.0.1/24 dev soft-a
+          sudo ip link set soft-b up
+          sudo ip link set soft-a up
+          sudo rdma link add soft0 type ${{ matrix.driver }} netdev soft-a
+          sleep 3
+          ip addr show dev soft-a
           rdma link show
           sudo ./build/bin/ibv_devinfo -v | head -40
 
