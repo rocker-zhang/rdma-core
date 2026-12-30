@@ -2,9 +2,9 @@ name: FreeBSD Build
 
 on:
   push:
-    branches: [ "master" ]
+    branches: [ "master", "ci-base" ]
   pull_request:
-    branches: [ "master" ]
+    branches: [ "master", "ci-base" ]
   workflow_dispatch:
 
 jobs:
