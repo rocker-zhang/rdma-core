@@ -62,7 +62,7 @@ jobs:
       - name: Reproduce, apply the fix, run again
         run: |
           set -o pipefail
-          cat > key.py <<'EOF'
+          mkdir -p repro; cat > repro/key.py <<'EOF'
           import sys
           from pyverbs.device import Context
           from pyverbs.pd import PD
@@ -93,7 +93,7 @@ jobs:
               first.close(); cq.close(); pd.close(); ctx.close()
           sys.exit(bad)
           EOF
-          run() { sudo PYTHONPATH=$PWD/build/python python3 key.py; }
+          run() { sudo PYTHONPATH=$PWD/build/python python3 repro/key.py; }
           {
           echo "== before the fix"; run || true
           git apply fix.patch; ninja -C build | tail -1
