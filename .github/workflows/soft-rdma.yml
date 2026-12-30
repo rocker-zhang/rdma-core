@@ -59,28 +59,52 @@ jobs:
           rdma link show
           sudo ./build/bin/ibv_devinfo -v | head -40
 
-      - name: Repeat test_query_rc_qp until it fails
+      - name: Reproduce, apply the fix, run again
         run: |
-          sudo apt-get install -y --no-install-recommends strace
-          cat > loop.sh <<'EOF'
-          ok=0; skipped=0; failed=0
-          for i in $(seq 1 300); do
-              strace -f -e trace=ioctl,mmap,munmap,openat,write -o trace.txt \
-                  ./build/bin/run_tests.py -v --dev soft0 tests.test_qp.QPTest.test_query_rc_qp > one.log 2>&1
-              if grep -q '^FAILED' one.log; then
-                  failed=$((failed+1))
-                  if [ $failed -le 3 ]; then
-                      echo "=== failure in round $i"; cat one.log
-                      echo "--- last RDMA calls"; grep -n 'infiniband\|RDMA\|0x1b\|uverbs\|MAP_SHARED\|= -1' trace.txt | tail -60
-                  fi
-              elif grep -q 'skipped=' one.log; then skipped=$((skipped+1)); cp trace.txt skipped.txt
-              else ok=$((ok+1)); cp trace.txt ok.txt; fi
-          done
-          echo "ok=$ok skipped=$skipped failed=$failed"
-          echo "--- a skipped round"; grep -n 'uverbs\|0x1b\|MAP_SHARED' skipped.txt | tail -25
-          echo "--- a passed round"; grep -n 'uverbs\|0x1b\|MAP_SHARED' ok.txt | tail -25
+          set -o pipefail
+          cat > key.py <<'EOF'
+          import sys
+          from pyverbs.device import Context
+          from pyverbs.pd import PD
+          from pyverbs.cq import CQ
+          from pyverbs.qp import QP, QPCap, QPInitAttr
+          from pyverbs.srq import SRQ, SrqInitAttr, SrqAttr
+          import pyverbs.enums as e
+
+          def qp(pd, cq, send, recv):
+              return QP(pd, QPInitAttr(qp_type=e.IBV_QPT_RC, scq=cq, rcq=cq, cap=QPCap(send, recv, 1, 1)))
+
+          bad = 0
+          for name in ('CQ', 'SRQ', 'QP'):
+              ctx = Context(name='soft0'); pd = PD(ctx); cq = CQ(ctx, 100)
+              first = qp(pd, cq, 1024, 4096)
+              try:
+                  if name == 'CQ':
+                      second = CQ(ctx, 100)
+                  elif name == 'SRQ':
+                      second = SRQ(pd, SrqInitAttr(SrqAttr(max_wr=100, max_sge=1)))
+                  else:
+                      second = qp(pd, cq, 100, 100)
+                  print(name, 'created')
+                  second.close()
+              except Exception as ex:
+                  bad += 1
+                  print(name, 'failed:', ex)
+              first.close(); cq.close(); pd.close(); ctx.close()
+          sys.exit(bad)
           EOF
-          sudo bash loop.sh 2>&1 | tee tests.log
+          run() { sudo PYTHONPATH=$PWD/build/python python3 key.py; }
+          {
+          echo "== before the fix"; run || true
+          git apply fix.patch; ninja -C build | tail -1
+          echo "== after the fix"; run
+          failed=0
+          for i in $(seq 1 300); do
+              sudo ./build/bin/run_tests.py --dev soft0 tests.test_qp.QPTest.test_query_rc_qp > one.log 2>&1 || { failed=$((failed+1)); cat one.log; }
+          done
+          echo "test_query_rc_qp: failed $failed of 300"; [ $failed = 0 ]
+          sudo ./build/bin/run_tests.py -v --dev soft0
+          } 2>&1 | tee tests.log
 
       - name: Summary and kernel log
         if: always()

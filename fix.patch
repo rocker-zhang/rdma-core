@@ -1,0 +1,70 @@
+From cad10cbe5bccf39a5d23421beffb7703b8597beb Mon Sep 17 00:00:00 2001
+From: Rocker Zhang <zhang.rocker.liyuan@gmail.com>
+Date: Wed, 30 Dec 2026 13:21:19 +0800
+Subject: [PATCH] siw: Do not reject a valid mmap key
+
+siw_create_cq(), siw_create_srq() and siw_create_qp() treat the key
+SIW_INVAL_UOBJ_KEY, 0x90000, as a failure of the kernel. The key is the
+mmap offset of the queue, and 0x90000 is an offset like any other: the
+object that gets it is destroyed again and its creation fails. errno is
+not set on this path, so the caller sees what an earlier call left there.
+
+One CQ with 100 entries and one QP with 1024 send and 4096 receive WRs
+take the offsets below 0x90000 of a new context. The next CQ, SRQ or QP
+cannot be created:
+
+  Failed to create QP. Errno: 28, No space left on device
+
+Remove the check. The kernel never returns this value as an error: if it
+has no key for a queue, the create command itself fails.
+
+Fixes: fb399ae6645c ("Adding Soft-iWarp user library")
+Assisted-by: Claude:claude-opus-5-6
+---
+ providers/siw/siw.c | 16 ----------------
+ 1 file changed, 16 deletions(-)
+
+diff --git a/providers/siw/siw.c b/providers/siw/siw.c
+index 6cd0663a5..68b1ac4a7 100644
+--- a/providers/siw/siw.c
++++ b/providers/siw/siw.c
+@@ -154,11 +154,6 @@ static struct ibv_cq *siw_create_cq(struct ibv_context *ctx, int num_cqe,
+ 		free(cq);
+ 		return NULL;
+ 	}
+-	if (resp.cq_key == SIW_INVAL_UOBJ_KEY) {
+-		verbs_err(verbs_get_ctx(ctx),
+-			  "libsiw: prepare CQ mapping failed\n");
+-		goto fail;
+-	}
+ 	pthread_spin_init(&cq->lock, PTHREAD_PROCESS_PRIVATE);
+ 	cq->id = resp.cq_id;
+ 	cq->num_cqe = resp.num_cqe;
+@@ -229,11 +224,6 @@ static struct ibv_srq *siw_create_srq(struct ibv_pd *pd,
+ 		free(srq);
+ 		return NULL;
+ 	}
+-	if (resp.srq_key == SIW_INVAL_UOBJ_KEY) {
+-		verbs_err(verbs_get_ctx(pd->context),
+-			  "libsiw: prepare SRQ mapping failed\n");
+-		goto fail;
+-	}
+ 	pthread_spin_init(&srq->lock, PTHREAD_PROCESS_PRIVATE);
+ 	rq_size = resp.num_rqe * sizeof(struct siw_rqe);
+ 	srq->num_rqe = resp.num_rqe;
+@@ -315,12 +305,6 @@ static struct ibv_qp *siw_create_qp(struct ibv_pd *pd,
+ 		free(qp);
+ 		return NULL;
+ 	}
+-	if (resp.sq_key == SIW_INVAL_UOBJ_KEY ||
+-	    resp.rq_key == SIW_INVAL_UOBJ_KEY) {
+-		verbs_err(verbs_get_ctx(pd->context),
+-			  "libsiw: prepare QP mapping failed\n");
+-		goto fail;
+-	}
+ 	qp->id = resp.qp_id;
+ 	qp->num_sqe = resp.num_sqe;
+ 	qp->num_rqe = resp.num_rqe;
+-- 
+2.43.0
+
