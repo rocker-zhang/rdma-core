@@ -59,10 +59,28 @@ jobs:
           rdma link show
           sudo ./build/bin/ibv_devinfo -v | head -40
 
-      - name: Run the tests
+      - name: Repeat test_query_rc_qp until it fails
         run: |
-          set -o pipefail
-          sudo ./build/bin/run_tests.py -v --dev soft0 2>&1 | tee tests.log
+          sudo apt-get install -y --no-install-recommends strace
+          cat > loop.sh <<'EOF'
+          ok=0; skipped=0; failed=0
+          for i in $(seq 1 300); do
+              strace -f -e trace=ioctl,mmap,munmap,openat,write -o trace.txt \
+                  ./build/bin/run_tests.py -v --dev soft0 tests.test_qp.QPTest.test_query_rc_qp > one.log 2>&1
+              if grep -q '^FAILED' one.log; then
+                  failed=$((failed+1))
+                  if [ $failed -le 3 ]; then
+                      echo "=== failure in round $i"; cat one.log
+                      echo "--- last RDMA calls"; grep -n 'infiniband\|RDMA\|0x1b\|uverbs\|MAP_SHARED\|= -1' trace.txt | tail -60
+                  fi
+              elif grep -q 'skipped=' one.log; then skipped=$((skipped+1)); cp trace.txt skipped.txt
+              else ok=$((ok+1)); cp trace.txt ok.txt; fi
+          done
+          echo "ok=$ok skipped=$skipped failed=$failed"
+          echo "--- a skipped round"; grep -n 'uverbs\|0x1b\|MAP_SHARED' skipped.txt | tail -25
+          echo "--- a passed round"; grep -n 'uverbs\|0x1b\|MAP_SHARED' ok.txt | tail -25
+          EOF
+          sudo bash loop.sh 2>&1 | tee tests.log
 
       - name: Summary and kernel log
         if: always()
