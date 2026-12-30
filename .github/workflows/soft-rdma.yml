@@ -69,10 +69,10 @@ jobs:
           from pyverbs.cq import CQ
           from pyverbs.qp import QP, QPCap, QPInitAttr
           from pyverbs.srq import SRQ, SrqInitAttr, SrqAttr
-          import pyverbs.enums as e
+          from pyverbs.libibverbs_enums import ibv_qp_type
 
           def qp(pd, cq, send, recv):
-              return QP(pd, QPInitAttr(qp_type=e.IBV_QPT_RC, scq=cq, rcq=cq, cap=QPCap(send, recv, 1, 1)))
+              return QP(pd, QPInitAttr(qp_type=ibv_qp_type.IBV_QPT_RC, scq=cq, rcq=cq, cap=QPCap(send, recv, 1, 1)))
 
           bad = 0
           for name in ('CQ', 'SRQ', 'QP'):
